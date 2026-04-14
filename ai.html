@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Block Time</title>
+
+<style>
+body {
+    font-family: Arial;
+    background: #111;
+    color: white;
+    margin: 0;
+    text-align: center;
+}
+
+h1 { margin: 10px; }
+
+/* 🔙 BACK BUTTON */
+#backButton {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    padding: 10px 18px;
+    background: #00e5ff;
+    color: #111;
+    font-weight: bold;
+    text-decoration: none;
+    border-radius: 10px;
+    font-size: 18px;
+    z-index: 10000;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    transition: transform 0.15s ease, background 0.2s;
+}
+
+#backButton:hover {
+    transform: scale(1.08);
+    background: #18f0ff;
+}
+
+/* UI */
+#instructions {
+    font-size: 16px;
+    opacity: 0.9;
+    margin-bottom: 12px;
+    line-height: 1.4;
+}
+
+#topbar {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    padding: 10px;
+}
+
+#score { font-size: 26px; }
+
+#highScore {
+    position: absolute;
+    right: 60px;
+    top: 3px;
+    font-size: 36px;
+    color: gold;
+}
+
+#game {
+    display: flex;
+    justify-content: center;
+    gap: 60px;
+    margin-top: 20px;
+    transform: scale(1.15);
+}
+
+/* BOARD */
+#board {
+    display: grid;
+    grid-template-columns: repeat(8, 60px);
+    grid-template-rows: repeat(8, 60px);
+    gap: 4px;
+    background: #333;
+    padding: 10px;
+    border-radius: 12px;
+    position: relative;
+}
+
+.cell {
+    width: 60px;
+    height: 60px;
+    background: #222;
+    border-radius: 8px;
+}
+
+.filled { background: cyan; }
+
+.preview-valid { background: #00ff8860 !important; }
+.preview-invalid { background: #ff003360 !important; }
+
+/* PIECES */
+#pieces {
+    width: 280px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 28px;
+}
+
+.piece {
+    cursor: grab;
+    transform: scale(1.35);
+    padding: 10px;
+    background: rgba(255,255,255,0.03);
+    border-radius: 12px;
+}
+
+.block-row { display: flex; }
+
+.block {
+    width: 26px;
+    height: 26px;
+    margin: 2px;
+}
+
+/* GAME OVER */
+#gameOver {
+    display: none;
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.92);
+    z-index: 999;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+}
+
+#gameOver h2 { font-size: 60px; }
+
+/* CONFETTI */
+.confetti {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    opacity: 0.9;
+    animation: fall 900ms linear forwards;
+}
+
+@keyframes fall {
+    to {
+        transform: translateY(300px) rotate(360deg);
+        opacity: 0;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<a href="fromScratch.html" id="backButton">← Back</a>
+
+<h1>Block Time</h1>
+
+<div id="instructions">
+Drag blocks onto the grid. Fill rows OR columns to clear them.
+</div>
+
+<div id="topbar">
+    <div id="score">Score: 0</div>
+    <div id="highScore">High Score: 0</div>
+</div>
+<br>
+<br>
+
+<div id="game">
+    <div id="board">
+        <div id="gameOver">
+            <h2>OUT OF ROOM</h2>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+    </div>
+    <div id="pieces"></div>
+</div>
+
+<script>
+const boardSize = 8;
+let board = [];
+let pieces = [];
+let score = 0;
+let highScore = localStorage.getItem("blockTimeHighScore") || 0;
+
+let draggingPiece = null;
+
+const SHAPES = [
+    [[1,1,1]],
+    [[1],[1],[1]],
+    [[1,1],[1,1]],
+    [[1,1,1],[0,1,0]],
+    [[1,1,0],[0,1,1]],
+    [[1,0],[1,0],[1,1]]
+];
+
+const COLORS = ["#00e5ff","#ff4081","#69f0ae","#ffd740","#7c4dff"];
+
+document.getElementById("highScore").innerText = "High Score: " + highScore;
+
+/* BOARD */
+function initBoard() {
+    const boardEl = document.getElementById("board");
+    boardEl.innerHTML = `<div id="gameOver">
+        <h2>OUT OF ROOM</h2>
+        <button onclick="restartGame()">Play Again</button>
+    </div>`;
+
+    board = [];
+
+    for (let r=0;r<8;r++){
+        let row=[];
+        for (let c=0;c<8;c++){
+            const cell=document.createElement("div");
+            cell.className="cell";
+            cell.dataset.r=r;
+            cell.dataset.c=c;
+
+            cell.ondragover = e=>{
+                e.preventDefault();
+                showPreview(cell);
+            };
+
+            cell.ondrop = e=>{
+                e.preventDefault();
+                dropPiece(cell);
+            };
+
+            boardEl.appendChild(cell);
+            row.push(cell);
+        }
+        board.push(row);
+    }
+
+    boardEl.ondragleave = clearPreview;
+}
+
+/* PIECES */
+function generatePiece(){
+    return {
+        shape: SHAPES[Math.random()*SHAPES.length|0],
+        color: COLORS[Math.random()*COLORS.length|0],
+        id: Math.random().toString(36).slice(2)
+    };
+}
+
+function renderPieces(){
+    pieces=[generatePiece(),generatePiece(),generatePiece()];
+    updatePiecesUI();
+}
+
+function updatePiecesUI(){
+    const container=document.getElementById("pieces");
+    container.innerHTML="";
+
+    pieces.forEach(p=>{
+        const div=document.createElement("div");
+        div.className="piece";
+        div.draggable=true;
+
+        div.ondragstart=(e)=>{
+            draggingPiece=p;
+            const img=new Image();
+            img.src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+            e.dataTransfer.setDragImage(img,0,0);
+        };
+
+        div.ondragend=()=>{
+            draggingPiece=null;
+            clearPreview();
+        };
+
+        p.shape.forEach(row=>{
+            const rowDiv=document.createElement("div");
+            rowDiv.className="block-row";
+
+            row.forEach(v=>{
+                const b=document.createElement("div");
+                b.className="block";
+                b.style.background=v?p.color:"transparent";
+                rowDiv.appendChild(b);
+            });
+
+            div.appendChild(rowDiv);
+        });
+
+        container.appendChild(div);
+    });
+}
+
+/* LOGIC */
+function canPlace(piece,r,c){
+    for(let i=0;i<piece.shape.length;i++){
+        for(let j=0;j<piece.shape[i].length;j++){
+            if(piece.shape[i][j]){
+                let nr=r+i,nc=c+j;
+                if(nr>=8||nc>=8) return false;
+                if(board[nr][nc].classList.contains("filled")) return false;
+            }
+        }
+    }
+    return true;
+}
+
+function showPreview(cell){
+    clearPreview();
+    if(!draggingPiece) return;
+
+    const r=+cell.dataset.r;
+    const c=+cell.dataset.c;
+
+    const ok=canPlace(draggingPiece,r,c);
+
+    for(let i=0;i<draggingPiece.shape.length;i++){
+        for(let j=0;j<draggingPiece.shape[i].length;j++){
+            if(draggingPiece.shape[i][j]){
+                const b=board[r+i]?.[c+j];
+                if(b) b.classList.add(ok?"preview-valid":"preview-invalid");
+            }
+        }
+    }
+}
+
+function clearPreview(){
+    board.flat().forEach(c=>{
+        c.classList.remove("preview-valid","preview-invalid");
+    });
+}
+
+/* DROP */
+function dropPiece(cell){
+    if(!draggingPiece) return;
+
+    const r=+cell.dataset.r;
+    const c=+cell.dataset.c;
+
+    if(!canPlace(draggingPiece,r,c)) return;
+
+    placePiece(draggingPiece,r,c);
+
+    pieces=pieces.filter(p=>p.id!==draggingPiece.id);
+
+    if(pieces.length===0) renderPieces();
+    else updatePiecesUI();
+
+    clearPreview();
+    clearLines();
+
+    if(!hasMovesLeft()) gameOver();
+}
+
+function placePiece(piece,r,c){
+    for(let i=0;i<piece.shape.length;i++){
+        for(let j=0;j<piece.shape[i].length;j++){
+            if(piece.shape[i][j]){
+                const cell=board[r+i][c+j];
+                cell.classList.add("filled");
+                cell.style.background=piece.color;
+            }
+        }
+    }
+}
+
+/* CONFETTI */
+function spawnConfetti(x,y){
+    for(let i=0;i<25;i++){
+        const d=document.createElement("div");
+        d.className="confetti";
+        d.style.left=(x+Math.random()*40)+"px";
+        d.style.top=(y+"px");
+        d.style.background=["#ff0","#0ff","#f0f","#0f0","#f55"][i%5];
+        document.getElementById("board").appendChild(d);
+        setTimeout(()=>d.remove(),900);
+    }
+}
+
+/* ✅ CLEAR ROWS + COLUMNS */
+function clearLines(){
+    let cleared = 0;
+
+    // rows
+    for(let r=0;r<8;r++){
+        if(board[r].every(c=>c.classList.contains("filled"))){
+            board[r].forEach(c=>{
+                c.classList.remove("filled");
+                c.style.background="#222";
+            });
+            cleared++;
+        }
+    }
+
+    // columns
+    for(let c=0;c<8;c++){
+        let full=true;
+        for(let r=0;r<8;r++){
+            if(!board[r][c].classList.contains("filled")){
+                full=false;
+                break;
+            }
+        }
+        if(full){
+            for(let r=0;r<8;r++){
+                board[r][c].classList.remove("filled");
+                board[r][c].style.background="#222";
+            }
+            cleared++;
+        }
+    }
+
+    if(cleared){
+        score += cleared === 1 ? 10 : 30;
+        document.getElementById("score").innerText = "Score: " + score;
+
+        if(score > highScore){
+            highScore = score;
+            localStorage.setItem("blockTimeHighScore", highScore);
+            document.getElementById("highScore").innerText = "High Score: " + highScore;
+        }
+
+        spawnConfetti(200,0);
+    }
+}
+
+/* GAME */
+function hasMovesLeft(){
+    for(let p of pieces){
+        for(let r=0;r<8;r++){
+            for(let c=0;c<8;c++){
+                if(canPlace(p,r,c)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+function gameOver(){
+    document.getElementById("gameOver").style.display="flex";
+}
+
+function restartGame(){
+    score=0;
+    document.getElementById("score").innerText="Score: 0";
+    document.getElementById("gameOver").style.display="none";
+    initBoard();
+    renderPieces();
+}
+
+/* START */
+initBoard();
+renderPieces();
+</script>
+
+</body>
+</html>
